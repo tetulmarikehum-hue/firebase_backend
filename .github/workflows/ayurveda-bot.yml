@@ -1,3 +1,4 @@
+
 name: Ayurveda News & Vacancy Bot
 
 on:
@@ -8,13 +9,25 @@ on:
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
         with:
-          node-version: "20"
-      - run: npm install
-      - run: node seed_sources.js
-      - run: node bot.js
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Seed Firebase sources
+        run: node seed_sources.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Run Ayurveda News & Vacancy Bot
+        run: node bot.js
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
