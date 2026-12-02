@@ -1,4 +1,3 @@
-
 const admin = require("firebase-admin");
 
 const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -13,7 +12,10 @@ admin.initializeApp({
 
 const db = admin.firestore();
 
-// All 29 State PSCs with unique document IDs (fixed duplicate "appsc" collision).
+// ======================================================
+// 1. ALL 29 STATE PSC SOURCES
+// ======================================================
+
 const pscSources = [
   ["ap_psc", "Andhra Pradesh PSC", "https://psc.ap.gov.in/", "Andhra Pradesh"],
   ["arunachal_psc", "Arunachal Pradesh PSC", "https://appsc.gov.in/", "Arunachal Pradesh"],
@@ -59,7 +61,10 @@ const pscSources = [
   enabled: true
 }));
 
-// Central government AYUSH organisations and institutions (trustedAyush = true).
+// ======================================================
+// 2. CENTRAL GOVERNMENT AYUSH INSTITUTIONS
+// ======================================================
+
 const ayushInstitutions = [
   ["ministry_ayush", "Ministry of AYUSH", "https://ayush.gov.in/"],
   ["ccras_news", "Central Council for Research in Ayurvedic Sciences", "https://ccras.nic.in/"],
@@ -96,7 +101,10 @@ const ayushInstitutions = [
   enabled: true
 }));
 
-// Central RSS, UPSC, Research, Counseling & Entrance Exam portals.
+// ======================================================
+// 3. EXISTING CENTRAL SOURCES
+// ======================================================
+
 const existingSources = [
   {
     id: "pib_ayush_rss",
@@ -158,39 +166,398 @@ const existingSources = [
   }
 ];
 
-const allSources = [
-  ...existingSources,
-  ...pscSources,
-  ...ayushInstitutions
-];
+// ======================================================
+// 4. EXISTING GOOGLE NEWS RSS FEEDS
+// ======================================================
 
-async function seed() {
-  await db.collection("bot_settings").doc("config").set({
-    enabled: true,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp()
-  }, { merge: true });
+function gnewsRss(id, name, query, category, lang = "en") {
+  const hl = lang === "hi" ? "hi" : "en-IN";
+  const ceid = lang === "hi" ? "IN:hi" : "IN:en";
 
-  // Clean up old duplicate "appsc" doc if present so AP PSC doesn't collide
-  await db.collection("bot_sources").doc("appsc").delete().catch(() => {});
-
-  let added = 0;
-
-  for (const source of allSources) {
-    const { id, ...data } = source;
-    await db.collection("bot_sources").doc(id).set(data, { merge: true });
-    added++;
-    console.log(`Saved: ${source.name}`);
-  }
-
-  console.log("--------------------------------");
-  console.log("AYUSH BOT SOURCE SEED COMPLETED");
-  console.log(`Total configured records: ${added}`);
-  console.log(`State PSC records: ${pscSources.length}`);
-  console.log(`Central AYUSH records: ${ayushInstitutions.length}`);
-  console.log("--------------------------------");
+  return {
+    id,
+    name,
+    type: "news",
+    method: "rss",
+    url: `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${hl}&gl=IN&ceid=${ceid}`,
+    category,
+    language: lang,
+    enabled: true
+  };
 }
 
-seed().catch(error => {
-  console.error("Seed failed:", error);
-  process.exit(1);
-});
+const googleNewsRssSources = [
+  gnewsRss(
+    "gnews_bams_vacancies",
+    "Google News - BAMS Vacancies & CHO",
+    '"BAMS" (vacancy OR recruitment OR "medical officer" OR CHO) when:7d',
+    "Vacancy & Recruitment"
+  ),
+  gnewsRss(
+    "gnews_ayush_mo_nhm",
+    "Google News - AYUSH MO & NHM",
+    '"AYUSH" ("medical officer" OR NHM OR RBSK OR contractual OR walk-in) when:7d',
+    "Vacancy & Recruitment"
+  ),
+  gnewsRss(
+    "gnews_aiapget_exam",
+    "Google News - AIAPGET Exam Updates",
+    '"AIAPGET" (notification OR "admit card" OR result OR date OR NTA) when:14d',
+    "Exam & Counseling"
+  ),
+  gnewsRss(
+    "gnews_aaccc_counseling",
+    "Google News - AACCC & AYUSH Counseling",
+    '("AACCC" OR "AYUSH counseling" OR "AYUSH counselling") (BAMS OR PG OR UG OR round) when:14d',
+    "Exam & Counseling"
+  ),
+  gnewsRss(
+    "gnews_ncism_ayush",
+    "Google News - NCISM & Ministry Circulars",
+    '("NCISM" OR "Ministry of AYUSH") (circular OR notification OR BAMS OR college OR internship) when:14d',
+    "Official Notice"
+  ),
+  gnewsRss(
+    "gnews_ccras_fellowship",
+    "Google News - CCRAS, NIA, AIIA & ITRA",
+    '("CCRAS" OR "NIA Jaipur" OR "AIIA" OR "ITRA") (fellowship OR SRF OR JRF OR vacancy OR PhD OR admission) when:14d',
+    "Fellowship & Scholarship"
+  ),
+  gnewsRss(
+    "gnews_ayush_scholarship",
+    "Google News - AYUSH Scholarships & PhD",
+    '("Ayurveda" OR "AYUSH" OR "BAMS") (scholarship OR stipend OR internship OR PhD) when:14d',
+    "Fellowship & Scholarship"
+  ),
+  gnewsRss(
+    "gnews_central_psu_jobs",
+    "Google News - AIIMS, ESIC, UPSC & Railway",
+    '("BAMS" OR "AYUSH") (AIIMS OR ESIC OR UPSC OR railway OR army OR CCRAS) (recruitment OR vacancy) when:14d',
+    "Vacancy & Recruitment"
+  ),
+  gnewsRss(
+    "gnews_all_ayush_streams",
+    "Google News - BHMS, BUMS, BSMS & BNYS",
+    '("BHMS" OR "BUMS" OR "BSMS" OR "BNYS") (vacancy OR recruitment OR "medical officer") when:14d',
+    "Vacancy & Recruitment"
+  ),
+  gnewsRss(
+    "gnews_ayurveda_research",
+    "Google News - Ayurveda Research & Policy",
+    '("Ayurveda" OR "Ayurvedic") (research OR clinical OR guidelines OR WHO OR pharmacopoeia) when:7d',
+    "Ayurveda Research"
+  ),
+  gnewsRss(
+    "gnews_hindi_ayurveda_jobs",
+    "Google News Hindi - आयुर्वेद भर्ती व सूचना",
+    '(आयुर्वेद OR "आयुष" OR "BAMS") (भर्ती OR वैकेंसी OR नियुक्ति OR परीक्षा OR छात्रवृत्ति) when:14d',
+    "Vacancy & Recruitment",
+    "hi"
+  )
+];
+
+// ======================================================
+// 5. 180 ADDITIONAL STATE-WISE RSS FEEDS
+// 36 REGIONS x 5 CATEGORIES = 180
+// ======================================================
+
+const indiaRegions = [
+  "Andhra Pradesh",
+  "Arunachal Pradesh",
+  "Assam",
+  "Bihar",
+  "Chhattisgarh",
+  "Goa",
+  "Gujarat",
+  "Haryana",
+  "Himachal Pradesh",
+  "Jharkhand",
+  "Karnataka",
+  "Kerala",
+  "Madhya Pradesh",
+  "Maharashtra",
+  "Manipur",
+  "Meghalaya",
+  "Mizoram",
+  "Nagaland",
+  "Odisha",
+  "Punjab",
+  "Rajasthan",
+  "Sikkim",
+  "Tamil Nadu",
+  "Telangana",
+  "Tripura",
+  "Uttar Pradesh",
+  "Uttarakhand",
+  "West Bengal",
+  "Andaman and Nicobar Islands",
+  "Chandigarh",
+  "Dadra and Nagar Haveli and Daman and Diu",
+  "Delhi",
+  "Jammu and Kashmir",
+  "Ladakh",
+  "Lakshadweep",
+  "Puducherry"
+];
+
+const stateFeedCategories = [
+  {
+    id: "ayush_jobs",
+    name: "AYUSH & Ayurveda Recruitment",
+    type: "vacancy",
+    category: "AYUSH Vacancy",
+    query: '(AYUSH OR BAMS OR Ayurveda) (recruitment OR vacancy OR "medical officer" OR "walk-in interview")'
+  },
+  {
+    id: "nhm_cho",
+    name: "NHM & CHO Recruitment",
+    type: "vacancy",
+    category: "NHM Recruitment",
+    query: '(NHM OR CHO OR "Community Health Officer") (recruitment OR vacancy OR BAMS OR AYUSH)'
+  },
+  {
+    id: "medical_jobs",
+    name: "AYUSH Medical Graduate Government Jobs",
+    type: "vacancy",
+    category: "Government Medical Jobs",
+    query: '(BAMS OR BHMS OR BUMS OR BSMS OR BNYS) ("government job" OR recruitment OR vacancy)'
+  },
+  {
+    id: "ayush_updates",
+    name: "AYUSH News & Government Notifications",
+    type: "news",
+    category: "AYUSH Official Updates",
+    query: '(AYUSH OR Ayurveda OR BAMS) (notification OR circular OR policy OR research)'
+  },
+  {
+    id: "ayush_exams",
+    name: "AYUSH Exams & Admissions",
+    type: "news",
+    category: "AYUSH Exams & Admissions",
+    query: '(AYUSH OR AIAPGET OR BAMS) (admission OR counselling OR counseling OR examination OR result)'
+  }
+];
+
+function createStateNewsFeeds() {
+  const feeds = [];
+
+  for (const region of indiaRegions) {
+    const regionSlug = region
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "");
+
+    for (const category of stateFeedCategories) {
+      const query = `${category.query} "${region}" India when:30d`;
+
+      feeds.push({
+        id: `state_${regionSlug}_${category.id}`,
+        name: `${region} - ${category.name}`,
+        type: category.type,
+        method: "rss",
+        url: `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`,
+        category: category.category,
+        location: `${region}, India`,
+        language: "en",
+        enabled: true
+      });
+    }
+  }
+
+  return feeds;
+}
+
+const additionalStateFeeds = createStateNewsFeeds();
+
+// ======================================================
+// 6. STATE NHM & HEALTH RECRUITMENT PORTALS
+// ======================================================
+
+const nhmSources = [
+  ["nhm_up", "NHM Uttar Pradesh", "https://nhm.up.gov.in/", "Uttar Pradesh"],
+  ["nhm_br", "State Health Society Bihar", "https://shs.bihar.gov.in/", "Bihar"],
+  ["nhm_uk", "NHM Uttarakhand", "https://nhm.uk.gov.in/", "Uttarakhand"],
+  ["nhm_jk", "NHM Jammu and Kashmir", "https://jknhm.jk.gov.in/", "Jammu and Kashmir"],
+  ["nhm_mh", "NHM Maharashtra", "https://nhm.maharashtra.gov.in/en/", "Maharashtra"],
+  ["nhm_kl", "NHM Kerala (Arogyakeralam)", "https://arogyakeralam.gov.in/", "Kerala"],
+  ["nhm_hr", "NHM Haryana", "http://www.nhmharyana.gov.in/", "Haryana"],
+  ["nhm_hp", "NHM Himachal Pradesh", "http://www.nrhmhp.gov.in/", "Himachal Pradesh"],
+  ["nhm_jh", "NHM Jharkhand (JRHMS)", "http://jrhms.jharkhand.gov.in/", "Jharkhand"],
+  ["nhm_cg", "Chhattisgarh Health & NHM", "https://cghealth.nic.in/", "Chhattisgarh"],
+  ["nhm_wb", "West Bengal Health Recruitment", "https://hr.wbhealth.gov.in/", "West Bengal"],
+  ["nhm_od", "NHM Odisha HRIS", "https://hris.nhmodisha.in/", "Odisha"],
+  ["nhm_as", "NHM Assam", "http://www.nrhmassam.in/", "Assam"],
+  ["nhm_tn", "NHM Tamil Nadu Careers", "https://nhm.tn.gov.in/careers/", "Tamil Nadu"],
+  ["nhm_mp", "NHM Madhya Pradesh (MPOnline)", "https://iforms.mponline.gov.in/", "Madhya Pradesh"],
+  ["nhm_pb", "Punjab Health & NHM", "http://punjabhealth.co.in/index.aspx", "Punjab"],
+  ["nhm_ga", "NHM Goa", "https://nhm.goa.gov.in/", "Goa"],
+  ["nhm_ml", "NHM Meghalaya", "https://nhmmeghalaya.nic.in/", "Meghalaya"],
+  ["nhm_nl", "NHM Nagaland", "http://www.nhmnagaland.in/", "Nagaland"],
+  ["nhm_sk", "NHM Sikkim", "https://nhmsikkim.org/", "Sikkim"],
+  ["nhm_mn", "NHM Manipur", "http://nrhmmanipur.org/", "Manipur"],
+  ["nhm_india", "National Health Mission (Central)", "https://nhm.gov.in/", "India"],
+  ["nhm_ap", "Andhra Pradesh Health Department", "https://hmfw.ap.gov.in/", "Andhra Pradesh"],
+  ["nhm_ar", "NHM Arunachal Pradesh", "https://nhm.arunachal.gov.in/", "Arunachal Pradesh"],
+  ["nhm_gj", "NHM Gujarat", "https://nhm.gujarat.gov.in/", "Gujarat"],
+  ["nhm_gj_arogyasathi", "NHM Gujarat Arogya Sathi", "https://arogyasathi.gujarat.gov.in/", "Gujarat"],
+  ["nhm_ka", "Karnataka Health and Family Welfare", "https://hfwcom.karnataka.gov.in/english", "Karnataka"],
+  ["nhm_mz", "NHM Mizoram", "https://www.nhmmizoram.org/", "Mizoram"],
+  ["nhm_rj", "Rajasthan Medical and Health Department", "https://rajswasthya.rajasthan.gov.in/", "Rajasthan"],
+  ["nhm_tg", "Telangana Health and Family Welfare", "https://www.chfw.telangana.gov.in/home.do", "Telangana"],
+  ["nhm_tr", "NHM Tripura Jobs", "http://tripuranrhm.gov.in/job.htm", "Tripura"]
+].map(([id, name, url, location]) => ({
+  id,
+  name,
+  type: "vacancy",
+  method: "html",
+  url,
+  selector: "a[href]",
+  organization: name,
+  qualification: "BAMS / BHMS / BUMS / BSMS / AYUSH",
+  location: location === "India" ? "India" : `${location}, India`,
+  category: "State NHM Recruitment",
+  language: "en",
+  enabled: true
+}));
+
+// ======================================================
+// 7. NEW: ESIC (Employees' State Insurance Corporation)
+// ======================================================
+
+const esicSources = [
+  {
+    id: "esic_recruitments",
+    name: "ESIC Central Recruitments",
+    type: "vacancy",
+    method: "html",
+    url: "https://www.esic.gov.in/recruitments",
+    selector: "a[href]",
+    organization: "Employees' State Insurance Corporation",
+    qualification: "BAMS / BHMS / AYUSH / Medical Officer",
+    location: "India",
+    category: "ESIC Recruitment",
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "esic_main",
+    name: "ESIC Official Website",
+    type: "vacancy",
+    method: "html",
+    url: "https://www.esic.gov.in/",
+    selector: "a[href]",
+    organization: "Employees' State Insurance Corporation",
+    qualification: "BAMS / BHMS / AYUSH",
+    location: "India",
+    category: "ESIC Recruitment",
+    language: "en",
+    enabled: true
+  }
+];
+
+// ======================================================
+// 8. NEW: CGHS (Central Government Health Scheme)
+// ======================================================
+
+const cghsSources = [
+  {
+    id: "cghs_main",
+    name: "CGHS - Central Government Health Scheme",
+    type: "vacancy",
+    method: "html",
+    url: "https://cghs.gov.in/",
+    selector: "a[href]",
+    organization: "Central Government Health Scheme",
+    qualification: "BAMS / BUMS / BHMS / AYUSH",
+    location: "India",
+    category: "CGHS Recruitment",
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "cghs_mohfw",
+    name: "CGHS (MoHFW Portal)",
+    type: "vacancy",
+    method: "html",
+    url: "https://cghs.mohfw.gov.in/",
+    selector: "a[href]",
+    organization: "Central Government Health Scheme",
+    qualification: "BAMS / BUMS / BHMS / AYUSH",
+    location: "India",
+    category: "CGHS Recruitment",
+    language: "en",
+    enabled: true
+  }
+];
+
+// ======================================================
+// 9. NEW: NATIONAL AYUSH MISSION (NAM) + HRGAAP
+// ======================================================
+
+const namSources = [
+  {
+    id: "nam_ayush",
+    name: "National AYUSH Mission (NAM)",
+    type: "news",
+    method: "html",
+    url: "https://namayush.gov.in/",
+    selector: "a[href]",
+    category: "National AYUSH Mission",
+    trustedAyush: true,
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "nam_ayush_alt",
+    name: "National AYUSH Mission (alt)",
+    type: "news",
+    method: "html",
+    url: "https://nam.ayush.gov.in/",
+    selector: "a[href]",
+    category: "National AYUSH Mission",
+    trustedAyush: true,
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "hrgaap_ayush",
+    name: "AYUSH HRGAAP Recruitment Portal",
+    type: "vacancy",
+    method: "html",
+    url: "https://recruitment.ayush.gov.in/",
+    selector: "a[href]",
+    organization: "Ministry of AYUSH - HRGAAP",
+    qualification: "BAMS / BHMS / BUMS / BSMS / AYUSH",
+    location: "India",
+    category: "Ministry of AYUSH Recruitment",
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "ministry_ayush_careers",
+    name: "Ministry of AYUSH Careers / Vacancies",
+    type: "vacancy",
+    method: "html",
+    url: "https://ayush.gov.in/",
+    selector: "a[href]",
+    organization: "Ministry of AYUSH",
+    qualification: "BAMS / AYUSH",
+    location: "India",
+    category: "Ministry of AYUSH Recruitment",
+    language: "en",
+    enabled: true
+  }
+];
+
+// ======================================================
+// 10. NEW: STATE DIRECTORATES / DEPARTMENTS OF AYUSH
+// ======================================================
+
+const stateAyushDirectorates = [
+  ["ayush_delhi", "Directorate of AYUSH Delhi", "https://ayush.delhi.gov.in/", "Delhi"],
+  ["ayush_maharashtra", "Directorate of AYUSH Maharashtra", "https://www.mahaayush.in/", "Maharashtra"],
+  ["ayush_assam", "Directorate of AYUSH Assam", "http://ayush.assam.gov.in/", "Assam"],
+  ["ayush_haryana", "Directorate General of AYUSH Haryana", "https://ayushharyana.gov.in/", "Haryana"],
+  ["ayush_up", "Directorate of Ayurveda Uttar Pradesh", "https://upayush.gov.in/", "Uttar Pradesh"],
+  ["ayush_kerala", "Directorate of AYUSH / ISM Kerala", "https://www.ism.kerala.gov.in/", "Kerala"],
+  ["ayush_tn", "Directorate of Indian Medicine & Homoeopathy
