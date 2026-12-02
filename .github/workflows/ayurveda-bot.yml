@@ -1,14 +1,24 @@
-
 name: Ayurveda News & Vacancy Bot
 
 on:
   schedule:
     - cron: "0 */2 * * *"
   workflow_dispatch:
+    inputs:
+      clean_junk:
+        description: "Purane junk news delete karein (--clean-junk)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ayurveda-news-bot
+  cancel-in-progress: false
 
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -35,6 +45,12 @@ jobs:
 
       - name: Seed Firebase sources
         run: node seed_sources.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Clean old junk news (only when checked)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_junk == true }}
+        run: node bot.js --clean-junk
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
