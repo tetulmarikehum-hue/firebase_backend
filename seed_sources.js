@@ -13,11 +13,10 @@ admin.initializeApp({
 
 const db = admin.firestore();
 
-// All 29 State PSCs, including Jammu & Kashmir.
-// UPSC is kept separately as an existing source.
+// All 29 State PSCs with unique document IDs (fixed duplicate "appsc" collision).
 const pscSources = [
-  ["appsc", "Andhra Pradesh PSC", "https://psc.ap.gov.in/", "Andhra Pradesh"],
-  ["appsc", "Arunachal Pradesh PSC", "https://appsc.gov.in/", "Arunachal Pradesh"],
+  ["ap_psc", "Andhra Pradesh PSC", "https://psc.ap.gov.in/", "Andhra Pradesh"],
+  ["arunachal_psc", "Arunachal Pradesh PSC", "https://appsc.gov.in/", "Arunachal Pradesh"],
   ["apsc", "Assam PSC", "https://apsc.nic.in/", "Assam"],
   ["bpsc_vacancies", "Bihar PSC", "https://bpsc.bihar.gov.in/", "Bihar"],
   ["cgpsc", "Chhattisgarh PSC", "https://psc.cg.gov.in/", "Chhattisgarh"],
@@ -60,8 +59,7 @@ const pscSources = [
   enabled: true
 }));
 
-// Central government AYUSH organisations and institutions.
-// These are official organisation websites listed in government directories.
+// Central government AYUSH organisations and institutions (trustedAyush = true).
 const ayushInstitutions = [
   ["ministry_ayush", "Ministry of AYUSH", "https://ayush.gov.in/"],
   ["ccras_news", "Central Council for Research in Ayurvedic Sciences", "https://ccras.nic.in/"],
@@ -93,11 +91,12 @@ const ayushInstitutions = [
   url,
   selector: "a[href]",
   category: "Government AYUSH Institution",
+  trustedAyush: true,
   language: "en",
   enabled: true
 }));
 
-// Existing sources not already represented above.
+// Central RSS, UPSC, Research, Counseling & Entrance Exam portals.
 const existingSources = [
   {
     id: "pib_ayush_rss",
@@ -129,6 +128,31 @@ const existingSources = [
     url: "https://ccras.nic.in/institutions/",
     selector: "a[href]",
     category: "Ayurveda Research",
+    trustedAyush: true,
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "aaccc_counseling",
+    name: "AACCC - AYUSH UG & PG Counseling",
+    type: "news",
+    method: "html",
+    url: "https://aaccc.gov.in/",
+    selector: "a[href]",
+    category: "Counseling & Admissions",
+    trustedAyush: true,
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "nta_aiapget",
+    name: "NTA - AIAPGET PG Entrance Exam",
+    type: "news",
+    method: "html",
+    url: "https://exams.nta.nic.in/aiapget/",
+    selector: "a[href]",
+    category: "Entrance Exam",
+    trustedAyush: true,
     language: "en",
     enabled: true
   }
@@ -146,15 +170,14 @@ async function seed() {
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   }, { merge: true });
 
+  // Clean up old duplicate "appsc" doc if present so AP PSC doesn't collide
+  await db.collection("bot_sources").doc("appsc").delete().catch(() => {});
+
   let added = 0;
 
   for (const source of allSources) {
     const { id, ...data } = source;
-
-    await db.collection("bot_sources").doc(id).set(data, {
-      merge: true
-    });
-
+    await db.collection("bot_sources").doc(id).set(data, { merge: true });
     added++;
     console.log(`Saved: ${source.name}`);
   }
