@@ -47,6 +47,9 @@ const MAX_PDF_BYTES = 12 * 1024 * 1024;
 const MAX_PDF_PAGES = 8;
 const OCR_DPI = 180;
 const REQUEST_TIMEOUT = 20000;
+// Stop starting new sources before the 45-minute GitHub Actions limit
+const RUN_BUDGET_MS = 32 * 60 * 1000;
+const runStartedAt = Date.now();
 
 // Dynamic defaults (overridden by Firestore bot_settings/config at runtime)
 const runtimeConfig = {
@@ -110,14 +113,22 @@ const QUALIFICATIONS = [
     regex: /\b(?:M\.?\s*D\.?\s*\/?\s*M\.?\s*S\.?|MD|MS)\s*(?:\(|in\s+)?\s*(?:Ayurveda|Ayurvedic|AYUSH|Kayachikitsa|Shalya|Shalakya|Panchakarma|Prasuti|Kaumarabhritya|Dravyaguna|Rasashastra|Samhita|Swasthavritta|Agadtantra|Rog\s*Nidan)\b/i
   },
   {
+    label: "BAMS",
+    regex: /बी\.?\s*ए\.?\s*एम\.?\s*एस|(?:degree|graduat(?:e|ion))\s+in\s+(?:ayurveda|ayurvedic)|ayurved(?:a|ic)?\s+medical\s+officer|(?:आयुर्वेद(?:िक)?)\s*(?:चिकित्सा\s*अधिकारी|चिकित्सक|में\s*स्नातक)/i
+  },
+  {
     label: "AYUSH",
-    regex: /\bAYUSH\s+(?:graduate|graduates|doctor|doctors|medical\s+officer|practitioner|candidates?|student|students)\b|\bAyurveda\s+graduate\b/i
+    regex: /आयुष\s*(?:चिकित्सा\s*अधिकारी|चिकित्सक)|\bAYUSH\s+MO\b|\bAYUSH\s+(?:graduate|graduates|doctor|doctors|medical\s+officer|practitioner|candidates?|student|students)\b|\bAyurveda\s+graduate\b/i
   }
 ];
 
 // --------------------------------------------------
 // HELPERS
 // --------------------------------------------------
+
+const HINDI_VACANCY = /भर्ती|रिक्ति|रिक्त\s*पद|नियुक्ति|विज्ञापन|साक्षात्कार|आवेदन\s*आमंत्रित|वैकेंसी/;
+const NOT_A_VACANCY = /\b(?:final\s+result|result\s+of|merit\s+list|select(?:ion|ed)\s+list|list\s+of\s+(?:selected|shortlisted)|answer\s+key|admit\s+card)\b|परिणाम|चयन\s*सूची|प्रवेश\s*पत्र/i;
+const AYUSH_EXCLUDED = /\b(?:ayush|bams|ayurved\w*)\b[^.;]{0,50}\b(?:not\s+(?:eligible|apply|be\s+considered)|need\s+not\s+apply|are\s+ineligible)\b/i;
 
 function cleanText(value = "") {
   return String(value)
@@ -155,7 +166,7 @@ function isJunkItem(title, link) {
 
   const isPdf = /\.pdf(?:$|[?#])/i.test(link);
   // Short anchor text like "Click here" or "PDF" is useless unless it's a PDF with decent text
-  if (!isPdf && title.length < 16) return true;
+  if (!isPdf && title.length < 16 && !AYUSH_RELEVANCE_REGEX.test(title) && !HINDI_VACANCY.test(title)) return true;
   if (isPdf && title.length < 6) return true;
 
   return false;
@@ -169,14 +180,14 @@ function isAyurvedaRelevant(value = "") {
 }
 
 function hasVacancyEvidence(value = "") {
-  return VACANCY_KEYWORDS.test(value);
+  return VACANCY_KEYWORDS.test(value) || HINDI_VACANCY.test(value);
 }
 
 function isVacancyCandidate(title = "", link = "", desc = "") {
   const isPdf = /\.pdf(?:$|[?#])/i.test(link);
   const combined = `${title} ${link} ${desc}`;
   // On State PSC pages, PDF links often have generic anchor text like "Advt No. 04/2026"
-  return CANDIDATE_KEYWORDS.test(combined) || (isPdf && /\b(?:advt|rec|vac|noti|mo|ayush|bams)\b/i.test(combined));
+  return CANDIDATE_KEYWORDS.test(combined) || HINDI_VACANCY.test(combined) || (isPdf && /\b(?:advt|rec|vac|noti|mo|ayush|bams)\b/i.test(combined));
 }
 
 function extractQualifications(value = "") {
@@ -247,9 +258,12 @@ function parseDateToken(dateText) {
 
 function extractLastDate(value = "") {
   const marker =
-    /(?:last\s+date(?:\s+for\s+(?:submission|online\s+application|receipt\s+of\s+application))?|closing\s+date|date\s+of\s+closing|application\s+deadline|apply\s+(?:on\s+or\s+)?before|extended\s+(?:up\s*to|till)|walk[\s-]?in\s+interview\s+(?:on|date)|closing\s+on)[\s\S]{0,120}?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s*,?\s*\d{4})/gi;
+    /(?:अंतिम\s+(?:तिथि|दिनांक)|last\s+date(?:\s+for\s+(?:submission|online\s+application|receipt\s+of\s+application))?|closing\s+date|date\s+of\s+closing|application\s+deadline|apply\s+(?:on\s+or\s+)?before|extended\s+(?:up\s*to|till)|walk[\s-]?in[\s-]+interview(?:\s+(?:will\s+be\s+held|scheduled))?\s*(?:on|date)|closing\s+on)[\s\S]{0,120}?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s*,?\s*\d{4})/gi;
 
-  const matches = [...value.matchAll(marker)];
+  let matches = [...value.matchAll(marker)];
+  // An application deadline outranks a walk-in/interview date
+  const deadlines = matches.filter(m => !/^walk/i.test(m[0]));
+  if (deadlines.length) matches = deadlines;
   if (!matches.length) return null;
 
   const nowMs = Date.now();
@@ -508,22 +522,36 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
     return;
   }
 
-  const notice = await fetchNoticeDetails(link);
+  if (NOT_A_VACANCY.test(title)) {
+    stats.vacanciesSkippedUnverified++;
+    return;
+  }
+
+  // Google News links are redirect pages, so there is no notice to read
+  const isGoogleNews = /^https?:\/\/news\.google\.com\//i.test(link);
+  const notice = isGoogleNews
+    ? { text: "", heading: "", pdf: false, ocrUsed: false }
+    : await fetchNoticeDetails(link);
 
   const combinedText = cleanText(
     `${title} ${listingText} ${notice.heading} ${notice.text}`
   );
 
-  const qualifications = extractQualifications(combinedText);
-  const vacancyConfirmed = hasVacancyEvidence(combinedText);
+  const excluded = AYUSH_EXCLUDED.test(combinedText);
+  const qualifications = excluded ? [] : extractQualifications(combinedText);
+  const confirmed =
+    notice.text.length >= 100 &&
+    hasVacancyEvidence(combinedText) &&
+    qualifications.length > 0;
 
-  if (
-    notice.text.length < 100 ||
-    !vacancyConfirmed ||
-    qualifications.length === 0
-  ) {
+  // Keep possible AYUSH posts for manual checking instead of dropping them
+  const possible =
+    !excluded &&
+    hasVacancyEvidence(`${title} ${listingText} ${notice.heading}`) &&
+    (isAyurvedaRelevant(`${title} ${listingText} ${notice.heading}`) || qualifications.length > 0);
+
+  if (!confirmed && !possible) {
     stats.vacanciesSkippedUnverified++;
-    console.log(`Vacancy skipped: insufficient eligibility evidence - ${title}`);
     return;
   }
 
@@ -541,7 +569,7 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
     sourceName: src.name,
     qualification: qualifications.join(" / "),
     eligibilityEvidence: qualifications,
-    verificationStatus: "confirmed",
+    verificationStatus: confirmed ? "confirmed" : "unverified",
     vacancyCategory: isAyushPost ? "AYUSH" : "GENERAL_MEDICAL",
     location: src.location || "India",
     applicationUrl: link,
@@ -551,7 +579,7 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
       ? admin.firestore.Timestamp.fromDate(new Date(item.isoDate))
       : admin.firestore.FieldValue.serverTimestamp(),
     fetchedAt: admin.firestore.FieldValue.serverTimestamp(),
-    status: "published",
+    status: confirmed ? "published" : "needs_review",
     contentHash,
     noticeFormat: notice.pdf ? "PDF" : "HTML",
     ocrUsed: notice.ocrUsed
@@ -564,7 +592,8 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
 
   try {
     await db.collection("ayurveda_vacancies").doc(contentHash).create(data);
-    stats.vacanciesAdded++;
+    if (confirmed) stats.vacanciesAdded++;
+    else stats.vacanciesNeedReview++;
     if (notice.ocrUsed) {
       stats.pdfOcrRead++;
     }
@@ -629,7 +658,7 @@ async function processSource(src, stats) {
 
       // CRITICAL FIX: Strip navigation, header, footer, sidebar, and skip-links BEFORE scraping
       $(
-        "script, style, noscript, svg, nav, footer, header, aside, iframe, form, .nav, .navbar, .menu, .breadcrumb, .breadcrumbs, .sidebar, #header, #footer, #nav, .skip-link"
+        "script, style, noscript, svg, nav, footer, header, aside, iframe, .nav, .navbar, .menu, .breadcrumb, .breadcrumbs, .sidebar, #header, #footer, #nav, .skip-link"
       ).remove();
 
       const items = [];
@@ -670,11 +699,17 @@ async function processSource(src, stats) {
 
       if (src.type === "vacancy") {
         const candidates = uniqueItems
-          .filter(item => isVacancyCandidate(item.title, item.link, item.desc))
-          .slice(0, runtimeConfig.maxVacancyDetails);
+          .filter(item => isVacancyCandidate(item.title, item.link, item.desc));
+        const unseen = [];
+        for (const item of candidates) {
+          if (unseen.length >= runtimeConfig.maxVacancyDetails) break;
+          if (!(await alreadyExists("ayurveda_vacancies", makeHash(item.link), item.link))) {
+            unseen.push(item);
+          }
+        }
 
-        for (let i = 0; i < candidates.length; i += DETAIL_CONCURRENCY) {
-          const batch = candidates.slice(i, i + DETAIL_CONCURRENCY);
+        for (let i = 0; i < unseen.length; i += DETAIL_CONCURRENCY) {
+          const batch = unseen.slice(i, i + DETAIL_CONCURRENCY);
           await Promise.all(batch.map(item => saveItem(src, item, stats)));
         }
       } else {
@@ -703,8 +738,17 @@ async function processSource(src, stats) {
 
 async function processInBatches(sources, stats) {
   for (let i = 0; i < sources.length; i += CONCURRENCY) {
+    if (Date.now() - runStartedAt > RUN_BUDGET_MS) {
+      stats.sourcesDeferred = sources.length - i;
+      console.log(`Time budget reached; ${stats.sourcesDeferred} sources go first next run`);
+      break;
+    }
     const batch = sources.slice(i, i + CONCURRENCY);
     await Promise.all(batch.map(source => processSource(source, stats)));
+    await Promise.all(batch.map(source =>
+      db.collection("bot_sources").doc(source.id)
+        .set({ lastCheckedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    ));
     console.log(`Processed ${Math.min(i + CONCURRENCY, sources.length)} / ${sources.length} sources`);
   }
 }
@@ -857,6 +901,8 @@ async function run() {
     sourcesChecked: 0,
     newsAdded: 0,
     vacanciesAdded: 0,
+    vacanciesNeedReview: 0,
+    sourcesDeferred: 0,
     vacanciesSkippedUnverified: 0,
     pdfOcrRead: 0,
     expiredMarked: 0,
@@ -873,7 +919,9 @@ async function run() {
   const sources = sourcesSnapshot.docs.map(doc => ({
     id: doc.id,
     ...doc.data()
-  }));
+  })).sort((a, b) =>
+    (a.lastCheckedAt?.toMillis() || 0) - (b.lastCheckedAt?.toMillis() || 0)
+  );
 
   stats.sourcesChecked = sources.length;
   console.log(`Starting Ayurveda bot v4.0 with ${sources.length} enabled sources`);
