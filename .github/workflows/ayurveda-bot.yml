@@ -14,6 +14,7 @@ jobs:
         with:
           node-version: "20"
       - run: npm install
+      - run: node seed_sources.js
       - run: node bot.js
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
