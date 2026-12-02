@@ -127,7 +127,7 @@ const QUALIFICATIONS = [
 // --------------------------------------------------
 
 const HINDI_VACANCY = /भर्ती|रिक्ति|रिक्त\s*पद|नियुक्ति|विज्ञापन|साक्षात्कार|आवेदन\s*आमंत्रित|वैकेंसी/;
-const NOT_A_VACANCY = /\b(?:final\s+result|result\s+of|merit\s+list|select(?:ion|ed)\s+list|list\s+of\s+(?:selected|shortlisted)|answer\s+key|admit\s+card)\b|परिणाम|चयन\s*सूची|प्रवेश\s*पत्र/i;
+const NOT_A_VACANCY = /^\W*(?:result|syllabus)\b|\b(?:stray\s+vacancy|counsel(?:l)?ing|seat\s+allotment|recruitment\s+(?:rules|scheme)|selected\s+candidates?|final\s+result|result\s+(?:of|for|out)|merit\s+list|select(?:ion|ed)\s+list|list\s+of\s+(?:selected|shortlisted)|answer\s+key|admit\s+card)\b|काउंसलिंग|परिणाम|चयन\s*सूची|प्रवेश\s*पत्र/i;
 const AYUSH_EXCLUDED = /\b(?:ayush|bams|ayurved\w*)\b[^.;]{0,50}\b(?:not\s+(?:eligible|apply|be\s+considered)|need\s+not\s+apply|are\s+ineligible)\b/i;
 
 function cleanText(value = "") {
@@ -631,7 +631,11 @@ async function processSource(src, stats) {
     if (src.method === "rss") {
       const feed = await rssParser.parseURL(src.url);
 
-      for (const item of feed.items || []) {
+      const latest = [...(feed.items || [])]
+        .sort((a, b) => new Date(b.isoDate || 0) - new Date(a.isoDate || 0))
+        .slice(0, 25);
+
+      for (const item of latest) {
         await saveItem(src, {
           title: cleanText(item.title),
           desc: cleanText(item.contentSnippet || item.content || item.summary || ""),
