@@ -126,6 +126,12 @@ const QUALIFICATIONS = [
 // HELPERS
 // --------------------------------------------------
 
+const OLD_LABEL = "Unverified - official notice check karein";
+const ENGINEER_POST = /\bengineer(?:s|ing)?\b|इंजीनियर|अभियंता|अभियन्ता|अभियांत्रिकी/i;
+const MEDICAL_AYUSH_POST = /\b(?:bams|bhms|bums|bsms|bnys|medical\s+officer|physician|ayush\s+doctor)\b|चिकित्सा\s*अधिकारी|चिकित्सक/i;
+// A notice listing both engineer and AYUSH medical posts is kept
+const isEngineerOnly = title => ENGINEER_POST.test(title) && !MEDICAL_AYUSH_POST.test(title);
+const UNVERIFIED_DAYS = 30;
 const HINDI_VACANCY = /भर्ती|रिक्ति|रिक्त\s*पद|नियुक्ति|विज्ञापन|साक्षात्कार|आवेदन\s*आमंत्रित|वैकेंसी/;
 const NOT_A_VACANCY = /^\W*(?:result|syllabus)\b|\b(?:stray\s+vacancy|counsel(?:l)?ing|seat\s+allotment|recruitment\s+(?:rules|scheme)|selected\s+candidates?|final\s+result|result\s+(?:of|for|out)|merit\s+list|select(?:ion|ed)\s+list|list\s+of\s+(?:selected|shortlisted)|answer\s+key|admit\s+card)\b|काउंसलिंग|परिणाम|चयन\s*सूची|प्रवेश\s*पत्र/i;
 const AYUSH_EXCLUDED = /\b(?:ayush|bams|ayurved\w*)\b[^.;]{0,50}\b(?:not\s+(?:eligible|apply|be\s+considered)|need\s+not\s+apply|are\s+ineligible)\b/i;
@@ -522,7 +528,7 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
     return;
   }
 
-  if (NOT_A_VACANCY.test(title)) {
+  if (NOT_A_VACANCY.test(title) || isEngineerOnly(title)) {
     stats.vacanciesSkippedUnverified++;
     return;
   }
@@ -579,7 +585,7 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
       ? admin.firestore.Timestamp.fromDate(new Date(item.isoDate))
       : admin.firestore.FieldValue.serverTimestamp(),
     fetchedAt: admin.firestore.FieldValue.serverTimestamp(),
-    status: confirmed ? "published" : "needs_review",
+    status: "published",
     contentHash,
     noticeFormat: notice.pdf ? "PDF" : "HTML",
     ocrUsed: notice.ocrUsed
@@ -593,7 +599,7 @@ async function saveVacancy(src, item, stats, fromTrustedAyush = false) {
   try {
     await db.collection("ayurveda_vacancies").doc(contentHash).create(data);
     if (confirmed) stats.vacanciesAdded++;
-    else stats.vacanciesNeedReview++;
+    else stats.vacanciesUnverified++;
     if (notice.ocrUsed) {
       stats.pdfOcrRead++;
     }
@@ -761,6 +767,46 @@ async function processInBatches(sources, stats) {
 // MARK EXPIRED VACANCIES
 // --------------------------------------------------
 
+// Tidy saved entries: publish old needs_review ones, reject unwanted posts
+async function tidySavedVacancies() {
+  const snap = await db
+    .collection("ayurveda_vacancies")
+    .where("status", "in", ["needs_review", "published"])
+    .get();
+
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    const title = d.title || "";
+    const changes = {};
+
+    if (isEngineerOnly(title) || (d.status === "needs_review" && NOT_A_VACANCY.test(title))) {
+      changes.status = "rejected";
+    } else if (d.status === "needs_review") {
+      changes.status = "published";
+    }
+    if (d.qualification === OLD_LABEL) changes.qualification = "";
+
+    if (Object.keys(changes).length) await doc.ref.update(changes);
+  }
+}
+
+// Unverified posts without a last date would otherwise stay forever
+async function expireOldUnverified(stats) {
+  const cutoff = Date.now() - UNVERIFIED_DAYS * 24 * 60 * 60 * 1000;
+  const snap = await db
+    .collection("ayurveda_vacancies")
+    .where("verificationStatus", "==", "unverified")
+    .get();
+
+  for (const doc of snap.docs) {
+    const d = doc.data();
+    if (d.status === "published" && !d.lastDate && d.fetchedAt && d.fetchedAt.toMillis() < cutoff) {
+      await doc.ref.update({ status: "expired" });
+      stats.expiredMarked++;
+    }
+  }
+}
+
 async function markExpiredVacancies(stats) {
   try {
     const now = admin.firestore.Timestamp.now();
@@ -905,7 +951,7 @@ async function run() {
     sourcesChecked: 0,
     newsAdded: 0,
     vacanciesAdded: 0,
-    vacanciesNeedReview: 0,
+    vacanciesUnverified: 0,
     sourcesDeferred: 0,
     vacanciesSkippedUnverified: 0,
     pdfOcrRead: 0,
@@ -930,7 +976,9 @@ async function run() {
   stats.sourcesChecked = sources.length;
   console.log(`Starting Ayurveda bot v4.0 with ${sources.length} enabled sources`);
 
+  await tidySavedVacancies();
   await processInBatches(sources, stats);
+  await expireOldUnverified(stats);
   await markExpiredVacancies(stats);
   await cleanupOldRecords(stats);
 
