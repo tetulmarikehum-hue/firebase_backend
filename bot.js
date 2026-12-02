@@ -1,3 +1,4 @@
+
 const admin = require("firebase-admin");
 const crypto = require("crypto");
 const Parser = require("rss-parser");
@@ -42,13 +43,20 @@ const rssParser = new Parser({
 const CONCURRENCY = 5;
 const DETAIL_CONCURRENCY = 3;
 
-const MAX_HTML_ITEMS = 60;
-const MAX_VACANCY_DETAILS = 25;
-
 const MAX_PDF_BYTES = 12 * 1024 * 1024;
 const MAX_PDF_PAGES = 8;
 const OCR_DPI = 180;
 const REQUEST_TIMEOUT = 20000;
+
+// Dynamic defaults (overridden by Firestore bot_settings/config at runtime)
+const runtimeConfig = {
+  maxHtmlItems: 60,
+  maxVacancyDetails: 25,
+  newsRetentionDays: 45,
+  vacancyRetentionDays: 15,
+  extraKeywords: [],
+  extraJunkTitles: []
+};
 
 // --------------------------------------------------
 // JUNK / BOILERPLATE FILTERS (Fixes nav/header links)
@@ -65,7 +73,7 @@ const JUNK_URL_PATH_REGEX =
 // --------------------------------------------------
 
 const AYUSH_RELEVANCE_REGEX =
-  /\b(?:ayurveda|ayurvedic|ayush|b\.?\s*a\.?\s*m\.?\s*s\.?|b\.?\s*h\.?\s*m\.?\s*s\.?|b\.?\s*u\.?\s*m\.?\s*s\.?|b\.?\s*s\.?\s*m\.?\s*s\.?|b\.?\s*n\.?\s*y\.?\s*s\.?|ccras|ccryn|ccrum|ccrs|ccrh|ncism|nch|aaccc|aiapget|panchakarma|rasashastra|dravyaguna|kayachikitsa|shalya|shalakya|prasuti|kaumarabhritya|swasthavritta|agadtantra|rog\s*nidan|siddha|unani|homoeopathy|homeopathy|naturopathy|sowa[\s-]?rigpa|amo|ayurvedic\s+medical\s+officer|ayush\s+medical\s+officer|itra|aiia|nia\s+jaipur|rav\s+delhi|pcimh)\b/i;
+  /\b(?:ayurveda|ayurvedic|ayush|b\.?\s*a\.?\s*m\.?\s*s\.?|b\.?\s*h\.?\s*m\.?\s*s\.?|b\.?\s*u\.?\s*m\.?\s*s\.?|b\.?\s*s\.?\s*m\.?\s*s\.?|b\.?\s*n\.?\s*y\.?\s*s\.?|ccras|ccryn|ccrum|ccrs|ccrh|ncism|nch|aaccc|aiapget|panchakarma|rasashastra|dravyaguna|kayachikitsa|shalya|shalakya|prasuti|kaumarabhritya|swasthavritta|agadtantra|rog\s*nidan|siddha|unani|homoeopathy|homeopathy|naturopathy|sowa[\s-]?rigpa|amo|ayurvedic\s+medical\s+officer|ayush\s+medical\s+officer|itra|aiia|nia\s+jaipur|rav\s+delhi|pcimh)\b|आयुर्वेद|आयुष|बीएएमएस|पंचकर्म/i;
 
 const OPPORTUNITY_REGEX =
   /\b(?:aiapget|aaccc|counselling|counseling|admission|scholarship|fellowship|internship|stipend|phd|ph\.d\.|md\/ms|pg\s+seat|pg\s+admission|ug\s+admission|neet[\s-]?ug|crat|next\s+exam|exit\s+test|jrf|srf|junior\s+research\s+fellow|senior\s+research\s+fellow|research\s+associate|corrigendum|admit\s+card|result|merit\s+list|seat\s+matrix|date\s+extended|extension\s+of\s+last\s+date|syllabus|notification|circular|notice)\b/i;
@@ -143,6 +151,7 @@ function isJunkItem(title, link) {
   if (!/^https?:\/\//i.test(link)) return true;
   if (JUNK_URL_PATH_REGEX.test(link)) return true;
   if (JUNK_TITLE_REGEX.test(title)) return true;
+  if (runtimeConfig.extraJunkTitles.some(w => title.toLowerCase().includes(String(w).toLowerCase()))) return true;
 
   const isPdf = /\.pdf(?:$|[?#])/i.test(link);
   // Short anchor text like "Click here" or "PDF" is useless unless it's a PDF with decent text
@@ -153,7 +162,10 @@ function isJunkItem(title, link) {
 }
 
 function isAyurvedaRelevant(value = "") {
-  return AYUSH_RELEVANCE_REGEX.test(value);
+  if (AYUSH_RELEVANCE_REGEX.test(value)) return true;
+  if (!runtimeConfig.extraKeywords.length) return false;
+  const lower = value.toLowerCase();
+  return runtimeConfig.extraKeywords.some(k => lower.includes(String(k).toLowerCase()));
 }
 
 function hasVacancyEvidence(value = "") {
@@ -659,14 +671,14 @@ async function processSource(src, stats) {
       if (src.type === "vacancy") {
         const candidates = uniqueItems
           .filter(item => isVacancyCandidate(item.title, item.link, item.desc))
-          .slice(0, MAX_VACANCY_DETAILS);
+          .slice(0, runtimeConfig.maxVacancyDetails);
 
         for (let i = 0; i < candidates.length; i += DETAIL_CONCURRENCY) {
           const batch = candidates.slice(i, i + DETAIL_CONCURRENCY);
           await Promise.all(batch.map(item => saveItem(src, item, stats)));
         }
       } else {
-        for (const item of uniqueItems.slice(0, MAX_HTML_ITEMS)) {
+        for (const item of uniqueItems.slice(0, runtimeConfig.maxHtmlItems)) {
           await saveItem(src, item, stats);
         }
       }
@@ -733,6 +745,55 @@ async function markExpiredVacancies(stats) {
 }
 
 // --------------------------------------------------
+// AUTO-RETENTION CLEANUP (45d News, 15d Expired Vacancies)
+// --------------------------------------------------
+
+async function cleanupOldRecords(stats) {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const newsCutoff = admin.firestore.Timestamp.fromDate(new Date(Date.now() - runtimeConfig.newsRetentionDays * DAY_MS));
+  const vacancyCutoff = admin.firestore.Timestamp.fromDate(new Date(Date.now() - runtimeConfig.vacancyRetentionDays * DAY_MS));
+
+  try {
+    const oldNewsSnap = await db
+      .collection("ayurveda_news")
+      .where("publishedAt", "<", newsCutoff)
+      .get();
+
+    for (let i = 0; i < oldNewsSnap.docs.length; i += 450) {
+      const batch = db.batch();
+      for (const doc of oldNewsSnap.docs.slice(i, i + 450)) {
+        batch.delete(doc.ref);
+        stats.oldNewsDeleted++;
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    stats.errors.push({ source: "Old news cleanup", message: error.message });
+    console.error("Old news cleanup failed:", error.message);
+  }
+
+  try {
+    const oldVacSnap = await db
+      .collection("ayurveda_vacancies")
+      .where("lastDate", "<", vacancyCutoff)
+      .get();
+
+    const expiredDocs = oldVacSnap.docs.filter(d => d.data().status === "expired");
+    for (let i = 0; i < expiredDocs.length; i += 450) {
+      const batch = db.batch();
+      for (const doc of expiredDocs.slice(i, i + 450)) {
+        batch.delete(doc.ref);
+        stats.oldVacanciesDeleted++;
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    stats.errors.push({ source: "Old vacancy cleanup", message: error.message });
+    console.error("Old vacancy cleanup failed:", error.message);
+  }
+}
+
+// --------------------------------------------------
 // ONE-TIME JUNK CLEANUP (Run: node bot.js --clean-junk)
 // --------------------------------------------------
 
@@ -778,9 +839,18 @@ async function run() {
   const startTime = Date.now();
 
   const settings = await db.collection("bot_settings").doc("config").get();
-  if (settings.exists && settings.data().enabled === false) {
-    console.log("Bot is paused by Admin.");
-    return;
+  if (settings.exists) {
+    const cfg = settings.data() || {};
+    if (cfg.enabled === false) {
+      console.log("Bot is paused by Admin.");
+      return;
+    }
+    if (Number.isFinite(cfg.maxHtmlItems) && cfg.maxHtmlItems > 0) runtimeConfig.maxHtmlItems = cfg.maxHtmlItems;
+    if (Number.isFinite(cfg.maxVacancyDetails) && cfg.maxVacancyDetails > 0) runtimeConfig.maxVacancyDetails = cfg.maxVacancyDetails;
+    if (Number.isFinite(cfg.newsRetentionDays) && cfg.newsRetentionDays > 0) runtimeConfig.newsRetentionDays = cfg.newsRetentionDays;
+    if (Number.isFinite(cfg.vacancyRetentionDays) && cfg.vacancyRetentionDays > 0) runtimeConfig.vacancyRetentionDays = cfg.vacancyRetentionDays;
+    if (Array.isArray(cfg.extraKeywords)) runtimeConfig.extraKeywords = cfg.extraKeywords.filter(Boolean);
+    if (Array.isArray(cfg.extraJunkTitles)) runtimeConfig.extraJunkTitles = cfg.extraJunkTitles.filter(Boolean);
   }
 
   const stats = {
@@ -790,6 +860,8 @@ async function run() {
     vacanciesSkippedUnverified: 0,
     pdfOcrRead: 0,
     expiredMarked: 0,
+    oldNewsDeleted: 0,
+    oldVacanciesDeleted: 0,
     errors: []
   };
 
@@ -808,6 +880,7 @@ async function run() {
 
   await processInBatches(sources, stats);
   await markExpiredVacancies(stats);
+  await cleanupOldRecords(stats);
 
   stats.durationSeconds = Math.round((Date.now() - startTime) / 1000);
 
