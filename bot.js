@@ -5,19 +5,6 @@ const Parser = require("rss-parser");
 const axios = require("axios");
 const cheerio = require("cheerio");
 
-const pdfParse = require("pdf-parse");
-const fs = require("fs/promises");
-const os = require("os");
-const path = require("path");
-const { execFile } = require("child_process");
-const { promisify } = require("util");
-
-const execFileAsync = promisify(execFile);
-
-// --------------------------------------------------
-// FIREBASE
-// --------------------------------------------------
-
 const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
 
 if (!serviceAccountJson) {
@@ -30,33 +17,20 @@ admin.initializeApp({
 
 const db = admin.firestore();
 
-// --------------------------------------------------
-// CONFIGURATION
-// --------------------------------------------------
-
 const rssParser = new Parser({
-  timeout: 20000,
+  timeout: 15000,
   headers: {
-    "User-Agent": "AyurvedaAppBot/3.0"
+    "User-Agent": "AyurvedaAppBot/2.0"
   }
 });
 
 const CONCURRENCY = 5;
-const DETAIL_CONCURRENCY = 2;
-
+const DETAIL_CONCURRENCY = 3;
 const MAX_HTML_ITEMS = 30;
-const MAX_VACANCY_DETAILS = 15;
+const MAX_VACANCY_DETAILS = 12;
+const REQUEST_TIMEOUT = 15000;
 
-const MAX_PDF_BYTES = 12 * 1024 * 1024;
-const MAX_PDF_PAGES = 8;
-const OCR_DPI = 180;
-
-const REQUEST_TIMEOUT = 20000;
-
-// --------------------------------------------------
-// KEYWORDS
-// --------------------------------------------------
-
+// News ke liye relevant Ayurveda keywords
 const NEWS_KEYWORDS = [
   "ayurveda",
   "ayurvedic",
@@ -81,15 +55,18 @@ const NEWS_KEYWORDS = [
   "siddha",
   "unani",
   "homoeopathy",
-  "naturopathy"
+  "yoga naturopathy"
 ];
 
+// Vacancy ke liye strong indicators
 const VACANCY_KEYWORDS =
-  /\b(recruitment|vacanc(?:y|ies)|walk[\s-]?in|career|apply online|application invited|applications are invited|appointment|engagement|hiring|advertisement|advt\.?|selection process|medical officer|research fellow|project fellow|staff nurse|resident|professor|lecturer|consultant|job opening|posts? are invited|invited for the post)\b/i;
+  /\b(recruitment|vacanc(?:y|ies)|walk[\s-]?in|career|apply online|application invited|applications are invited|appointment|engagement|hiring|advertisement|advt\.?|selection process|medical officer|research fellow|project fellow|staff nurse|resident|professor|lecturer|consultant|job opening|posts? are invited)\b/i;
 
+// HTML links me possible vacancy indicators
 const CANDIDATE_KEYWORDS =
   /\b(recruitment|vacanc(?:y|ies)|walk[\s-]?in|career|apply|application|appointment|engagement|hiring|advertisement|advt|notification|medical officer|research fellow|project fellow|staff nurse|resident|professor|lecturer|consultant|job|posts?)\b/i;
 
+// Actual qualification evidence
 const QUALIFICATIONS = [
   {
     label: "BAMS",
@@ -105,7 +82,7 @@ const QUALIFICATIONS = [
   },
   {
     label: "BSMS",
-    regex: /\bB\.?\s*S\.?\s*M\.?\s*S\.?\b|Bachelor\s+of\s+Siddha\s+Medicine/i
+    regex: /\bB\.?\s*S\.?\s*M\.?\s*S\.?\b|Bachelor\s+of\s+ Siddha\s+Medicine/i
   },
   {
     label: "BNYS",
@@ -120,10 +97,6 @@ const QUALIFICATIONS = [
     regex: /\bAYUSH\s+(?:graduate|graduates|doctor|doctors|medical officer|practitioner|candidates?)\b/i
   }
 ];
-
-// --------------------------------------------------
-// HELPERS
-// --------------------------------------------------
 
 function cleanText(value = "") {
   return String(value)
@@ -140,10 +113,7 @@ function makeHash(value) {
 
 function isAyurvedaRelevant(value = "") {
   const lower = value.toLowerCase();
-
-  return NEWS_KEYWORDS.some(keyword =>
-    lower.includes(keyword)
-  );
+  return NEWS_KEYWORDS.some(keyword => lower.includes(keyword));
 }
 
 function hasVacancyEvidence(value = "") {
@@ -166,13 +136,14 @@ function extractQualifications(value = "") {
   return [...new Set(found)];
 }
 
-// --------------------------------------------------
-// LAST DATE EXTRACTION
-// --------------------------------------------------
+function isGenericTitle(title = "") {
+  return /^(click here|read more|more details|view details|download|notification|advertisement|view|apply here)$/i
+    .test(cleanText(title));
+}
 
 function extractLastDate(value = "") {
   const marker =
-    /(?:last date|closing date|last date for submission|date of closing|application deadline|apply before|closing on)[\s\S]{0,100}?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s*,?\s*\d{4})/i;
+    /(?:last date|closing date|last date for submission|date of closing|application deadline|apply before)[\s\S]{0,80}?(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s*,?\s*\d{4})/i;
 
   const match = value.match(marker);
 
@@ -189,7 +160,9 @@ function extractLastDate(value = "") {
   } else if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(dateText)) {
     [day, month, year] = dateText.split(/[/-]/).map(Number);
 
-    if (year < 100) year += 2000;
+    if (year < 100) {
+      year += 2000;
+    }
   } else {
     const parsed = new Date(dateText);
 
@@ -208,9 +181,7 @@ function extractLastDate(value = "") {
     return null;
   }
 
-  const date = new Date(
-    Date.UTC(year, month - 1, day, 23, 59, 59)
-  );
+  const date = new Date(Date.UTC(year, month - 1, day, 23, 59, 59));
 
   if (
     date.getUTCFullYear() !== year ||
@@ -223,146 +194,49 @@ function extractLastDate(value = "") {
   return admin.firestore.Timestamp.fromDate(date);
 }
 
-// --------------------------------------------------
-// PDF OCR
-// --------------------------------------------------
-
-async function performPdfOcr(buffer) {
-  const tempDir = await fs.mkdtemp(
-    path.join(os.tmpdir(), "ayurveda-pdf-")
-  );
-
-  try {
-    const pdfPath = path.join(tempDir, "notice.pdf");
-    const outputPrefix = path.join(tempDir, "page");
-
-    await fs.writeFile(pdfPath, buffer);
-
-    // Convert the first pages of the PDF into images.
-    await execFileAsync(
-      "pdftoppm",
-      [
-        "-f", "1",
-        "-l", String(MAX_PDF_PAGES),
-        "-r", String(OCR_DPI),
-        "-png",
-        pdfPath,
-        outputPrefix
-      ],
-      {
-        timeout: 120000,
-        maxBuffer: 5 * 1024 * 1024
-      }
-    );
-
-    const files = (await fs.readdir(tempDir))
-      .filter(file => /^page-\d+\.png$/i.test(file))
-      .sort((a, b) => {
-        const numberA = Number(a.match(/-(\d+)\.png/i)[1]);
-        const numberB = Number(b.match(/-(\d+)\.png/i)[1]);
-        return numberA - numberB;
-      })
-      .slice(0, MAX_PDF_PAGES);
-
-    if (!files.length) {
-      throw new Error("PDF pages could not be converted into images");
+async function fetchHtml(url) {
+  const response = await axios.get(url, {
+    timeout: REQUEST_TIMEOUT,
+    maxContentLength: 2 * 1024 * 1024,
+    headers: {
+      "User-Agent": "Mozilla/5.0 AyurvedaAppBot/2.0"
     }
+  });
 
-    const extracted = [];
-
-    // Tesseract reads both English and Hindi.
-    for (const file of files) {
-      const imagePath = path.join(tempDir, file);
-
-      const result = await execFileAsync(
-        "tesseract",
-        [
-          imagePath,
-          "stdout",
-          "-l", "eng+hin",
-          "--psm", "6"
-        ],
-        {
-          timeout: 120000,
-          maxBuffer: 5 * 1024 * 1024
-        }
-      );
-
-      extracted.push(result.stdout || "");
-    }
-
-    return cleanText(extracted.join("\n"));
-  } finally {
-    await fs.rm(tempDir, {
-      recursive: true,
-      force: true
-    });
-  }
+  return response.data;
 }
 
-// --------------------------------------------------
-// PDF + HTML NOTICE READER
-// --------------------------------------------------
-
+// Official notice page se details nikalna
 async function fetchNoticeDetails(url) {
   try {
-    const response = await axios.get(url, {
-      timeout: REQUEST_TIMEOUT,
-      maxContentLength: MAX_PDF_BYTES,
-      responseType: "arraybuffer",
-      headers: {
-        "User-Agent": "Mozilla/5.0 AyurvedaAppBot/3.0"
-      }
-    });
-
-    const contentType = (
-      response.headers["content-type"] || ""
-    ).toLowerCase();
-
-    const buffer = Buffer.from(response.data);
-
-    const isPdf =
-      contentType.includes("application/pdf") ||
-      /\.pdf(?:$|[?#])/i.test(url) ||
-      buffer.subarray(0, 5).toString() === "%PDF-";
-
-    if (isPdf) {
-      console.log(`PDF notice found: ${url}`);
-
-      let text = "";
-
-      // First try normal PDF text extraction.
-      try {
-        const parsed = await pdfParse(buffer);
-        text = cleanText(parsed.text || "");
-      } catch (error) {
-        console.log("Normal PDF extraction failed:", error.message);
-      }
-
-      let ocrUsed = false;
-
-      // If PDF is scanned or text is insufficient, use OCR.
-      if (text.length < 250) {
-        console.log(`Starting PDF OCR: ${url}`);
-
-        try {
-          text = await performPdfOcr(buffer);
-          ocrUsed = true;
-        } catch (error) {
-          console.log("PDF OCR failed:", error.message);
-        }
-      }
-
+    if (/\.pdf(?:$|[?#])/i.test(url)) {
       return {
-        text: text.slice(0, 30000),
+        text: "",
         heading: "",
-        pdf: true,
-        ocrUsed
+        pdf: true
       };
     }
 
-    const html = buffer.toString("utf8");
-    const $ = cheerio.load(html);
+    const response = await axios.get(url, {
+      timeout: REQUEST_TIMEOUT,
+      maxContentLength: 2 * 1024 * 1024,
+      responseType: "text",
+      headers: {
+        "User-Agent": "Mozilla/5.0 AyurvedaAppBot/2.0"
+      }
+    });
+
+    const contentType = response.headers["content-type"] || "";
+
+    if (contentType.toLowerCase().includes("pdf")) {
+      return {
+        text: "",
+        heading: "",
+        pdf: true
+      };
+    }
+
+    const $ = cheerio.load(response.data);
 
     $(
       "script, style, noscript, svg, nav, footer, header, iframe"
@@ -380,36 +254,28 @@ async function fetchNoticeDetails(url) {
     return {
       text,
       heading,
-      pdf: false,
-      ocrUsed: false
+      pdf: false
     };
-
   } catch (error) {
     console.log(
-      `Notice could not be read: ${url} - ${error.message}`
+      `Notice page could not be verified: ${url} - ${error.message}`
     );
 
     return {
       text: "",
       heading: "",
-      pdf: false,
-      ocrUsed: false
+      pdf: false
     };
   }
 }
 
-// --------------------------------------------------
-// DUPLICATE CHECK
-// --------------------------------------------------
-
 async function alreadyExists(collection, contentHash) {
   const docRef = db.collection(collection).doc(contentHash);
-
   const existing = await docRef.get();
 
   if (existing.exists) return true;
 
-  // Check older records created by the previous bot.
+  // Purane records me hash field check karna
   const oldRecord = await db.collection(collection)
     .where("contentHash", "==", contentHash)
     .limit(1)
@@ -417,10 +283,6 @@ async function alreadyExists(collection, contentHash) {
 
   return !oldRecord.empty;
 }
-
-// --------------------------------------------------
-// SAVE NEWS
-// --------------------------------------------------
 
 async function saveNews(src, item, stats) {
   const title = cleanText(item.title);
@@ -474,14 +336,9 @@ async function saveNews(src, item, stats) {
   }
 }
 
-// --------------------------------------------------
-// SAVE VERIFIED VACANCY
-// --------------------------------------------------
-
 async function saveVacancy(src, item, stats) {
   const link = cleanText(item.link);
   let title = cleanText(item.title);
-
   const listingText = cleanText(item.desc);
 
   if (!link || !title) return;
@@ -491,33 +348,41 @@ async function saveVacancy(src, item, stats) {
     return;
   }
 
-  // Always inspect the linked notice, including PDFs.
-  const notice = await fetchNoticeDetails(link);
+  // Listing me eligibility na mile to actual notice page check karo
+  let notice = {
+    text: "",
+    heading: "",
+    pdf: false
+  };
 
-  const combinedText = cleanText(
-    `${title} ${listingText} ${notice.heading} ${notice.text}`
-  );
+  let combinedText = `${title} ${listingText}`;
 
-  const qualifications = extractQualifications(combinedText);
+  let qualifications = extractQualifications(combinedText);
+  let vacancyConfirmed = hasVacancyEvidence(combinedText);
 
-  const vacancyConfirmed = hasVacancyEvidence(combinedText);
+  if (!qualifications.length || !vacancyConfirmed) {
+    notice = await fetchNoticeDetails(link);
 
-  // Require readable notice content and actual qualification evidence.
-  if (
-    notice.text.length < 100 ||
-    !vacancyConfirmed ||
-    qualifications.length === 0
-  ) {
+    combinedText = cleanText(
+      `${combinedText} ${notice.heading} ${notice.text}`
+    );
+
+    qualifications = extractQualifications(combinedText);
+    vacancyConfirmed = hasVacancyEvidence(combinedText);
+  }
+
+  // PDF ya inaccessible page se eligibility confirm nahi hui
+  if (!vacancyConfirmed || qualifications.length === 0) {
     stats.vacanciesSkippedUnverified++;
 
     console.log(
-      `Vacancy skipped: insufficient eligibility evidence - ${title}`
+      `Vacancy skipped: eligibility not confirmed - ${title}`
     );
 
     return;
   }
 
-  if (notice.heading && title.length < 12) {
+  if (isGenericTitle(title) && notice.heading) {
     title = notice.heading;
   }
 
@@ -544,16 +409,14 @@ async function saveVacancy(src, item, stats) {
     location: src.location || "India",
     applicationUrl: link,
     noticeUrl: link,
-    description: combinedText.slice(0, 1500),
+    description: combinedText.slice(0, 1000),
     publishedAt: item.isoDate &&
       !Number.isNaN(new Date(item.isoDate).getTime())
       ? admin.firestore.Timestamp.fromDate(new Date(item.isoDate))
       : admin.firestore.FieldValue.serverTimestamp(),
     fetchedAt: admin.firestore.FieldValue.serverTimestamp(),
     status: "published",
-    contentHash,
-    noticeFormat: notice.pdf ? "PDF" : "HTML",
-    ocrUsed: notice.ocrUsed
+    contentHash
   };
 
   const lastDate = extractLastDate(combinedText);
@@ -569,24 +432,15 @@ async function saveVacancy(src, item, stats) {
 
     stats.vacanciesAdded++;
 
-    if (notice.ocrUsed) {
-      stats.pdfOcrRead++;
-    }
-
     console.log(
-      `Vacancy saved: ${title} | ${qualifications.join(", ")}`
+      `Confirmed vacancy saved: ${title} (${qualifications.join(", ")})`
     );
-
   } catch (error) {
     if (error.code !== 6 && error.code !== "already-exists") {
       throw error;
     }
   }
 }
-
-// --------------------------------------------------
-// ROUTE ITEM TO COLLECTION
-// --------------------------------------------------
 
 async function saveItem(src, item, stats) {
   if (src.type === "vacancy") {
@@ -596,17 +450,12 @@ async function saveItem(src, item, stats) {
   }
 }
 
-// --------------------------------------------------
-// PROCESS ONE SOURCE
-// --------------------------------------------------
-
 async function processSource(src, stats) {
   try {
     if (!src.url) {
       throw new Error("Source URL missing");
     }
 
-    // RSS SOURCE
     if (src.method === "rss") {
       const feed = await rssParser.parseURL(src.url);
 
@@ -614,10 +463,7 @@ async function processSource(src, stats) {
         await saveItem(src, {
           title: cleanText(item.title),
           desc: cleanText(
-            item.contentSnippet ||
-            item.content ||
-            item.summary ||
-            ""
+            item.contentSnippet || item.content || item.summary || ""
           ),
           link: cleanText(item.link),
           isoDate: item.isoDate
@@ -628,28 +474,22 @@ async function processSource(src, stats) {
       return;
     }
 
-    // HTML SOURCE
     if (src.method === "html" && src.selector) {
-      const response = await axios.get(src.url, {
-        timeout: REQUEST_TIMEOUT,
-        maxContentLength: 3 * 1024 * 1024,
-        headers: {
-          "User-Agent": "Mozilla/5.0 AyurvedaAppBot/3.0"
-        }
-      });
-
-      const $ = cheerio.load(response.data);
+      const html = await fetchHtml(src.url);
+      const $ = cheerio.load(html);
       const items = [];
 
       $(src.selector).each((_, element) => {
         const node = $(element);
-
         const anchor = node.is("a")
           ? node
           : node.find("a").first();
 
-        const title = cleanText(anchor.text()) ||
-          cleanText(node.text());
+        let title = cleanText(anchor.text());
+
+        if (!title) {
+          title = cleanText(node.text());
+        }
 
         const parentText = cleanText(
           anchor.parent().text()
@@ -714,7 +554,6 @@ async function processSource(src, stats) {
     }
 
     throw new Error(`Unsupported method: ${src.method}`);
-
   } catch (error) {
     stats.errors.push({
       source: src.name || "Unknown",
@@ -727,10 +566,6 @@ async function processSource(src, stats) {
     );
   }
 }
-
-// --------------------------------------------------
-// PROCESS SOURCES IN BATCHES
-// --------------------------------------------------
 
 async function processInBatches(sources, stats) {
   for (let i = 0; i < sources.length; i += CONCURRENCY) {
@@ -746,10 +581,6 @@ async function processInBatches(sources, stats) {
   }
 }
 
-// --------------------------------------------------
-// MARK EXPIRED VACANCIES
-// --------------------------------------------------
-
 async function markExpiredVacancies(stats) {
   try {
     const now = admin.firestore.Timestamp.now();
@@ -763,7 +594,6 @@ async function markExpiredVacancies(stats) {
 
     for (let i = 0; i < snapshot.docs.length; i += 450) {
       const batch = db.batch();
-
       const chunk = snapshot.docs.slice(i, i + 450);
 
       for (const doc of chunk) {
@@ -776,7 +606,6 @@ async function markExpiredVacancies(stats) {
 
       await batch.commit();
     }
-
   } catch (error) {
     stats.errors.push({
       source: "Expired vacancy checker",
@@ -790,10 +619,6 @@ async function markExpiredVacancies(stats) {
   }
 }
 
-// --------------------------------------------------
-// MAIN BOT
-// --------------------------------------------------
-
 async function run() {
   const startTime = Date.now();
 
@@ -802,10 +627,7 @@ async function run() {
     .doc("config")
     .get();
 
-  if (
-    settings.exists &&
-    settings.data().enabled === false
-  ) {
+  if (settings.exists && settings.data().enabled === false) {
     console.log("Bot is paused by Admin.");
     return;
   }
@@ -815,7 +637,6 @@ async function run() {
     newsAdded: 0,
     vacanciesAdded: 0,
     vacanciesSkippedUnverified: 0,
-    pdfOcrRead: 0,
     expiredMarked: 0,
     errors: []
   };
@@ -833,11 +654,10 @@ async function run() {
   stats.sourcesChecked = sources.length;
 
   console.log(
-    `Starting Ayurveda bot with ${sources.length} enabled sources`
+    `Starting bot with ${sources.length} enabled sources`
   );
 
   await processInBatches(sources, stats);
-
   await markExpiredVacancies(stats);
 
   stats.durationSeconds = Math.round(
