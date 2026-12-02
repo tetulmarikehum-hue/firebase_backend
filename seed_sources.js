@@ -707,6 +707,30 @@ const allSources = [
 ];
 
 // ======================================================
+// URL FIXES FROM THE FIRST RUN LOG
+// ======================================================
+
+const urlFixes = {
+  ayush_gujarat: "https://ayush.gujarat.gov.in/",
+  ayush_punjab: "https://health.punjab.gov.in/?q=node/932",
+  nhm_as: "https://nhm.assam.gov.in/",
+  nhm_hp: "https://nhm.hp.gov.in/",
+  nih: "https://nih.ayush.gov.in/",
+  ccrum: "https://ccrum.ayush.gov.in/"
+};
+
+// No confirmed working address yet. Kept with enabled: false, because
+// deleting them here would not remove them from Firestore.
+const brokenSources = [
+  "ayush_up", "ayush_chhattisgarh", "ayush_bihar", "nam_ayush", "ccryn"
+];
+
+for (const source of allSources) {
+  if (urlFixes[source.id]) source.url = urlFixes[source.id];
+  if (brokenSources.includes(source.id)) source.enabled = false;
+}
+
+// ======================================================
 // 14. SEED FIRESTORE
 // ======================================================
 
