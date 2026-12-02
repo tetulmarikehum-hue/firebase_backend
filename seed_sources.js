@@ -560,4 +560,225 @@ const stateAyushDirectorates = [
   ["ayush_haryana", "Directorate General of AYUSH Haryana", "https://ayushharyana.gov.in/", "Haryana"],
   ["ayush_up", "Directorate of Ayurveda Uttar Pradesh", "https://upayush.gov.in/", "Uttar Pradesh"],
   ["ayush_kerala", "Directorate of AYUSH / ISM Kerala", "https://www.ism.kerala.gov.in/", "Kerala"],
-  ["ayush_tn", "Directorate of Indian Medicine & Homoeopathy
+  ["ayush_tn", "Directorate of Indian Medicine & Homoeopathy Tamil Nadu", "https://www.tnhealth.tn.gov.in/", "Tamil Nadu"],
+  ["ayush_wb", "Directorate of AYUSH West Bengal", "https://www.wbhealth.gov.in/", "West Bengal"],
+  ["ayush_rajasthan", "Directorate of Ayurved Rajasthan", "https://ayurved.rajasthan.gov.in/", "Rajasthan"],
+  ["ayush_gujarat", "Directorate of AYUSH Gujarat", "https://gujaratayush.gov.in/", "Gujarat"],
+  ["ayush_mp", "AYUSH Department Madhya Pradesh", "https://www.mponline.gov.in/Portal/Services/Ayush_Recruit/frmHome.aspx", "Madhya Pradesh"],
+  ["ayush_bihar", "Directorate of AYUSH Bihar", "https://statehealthsocietybihar.org/", "Bihar"],
+  ["ayush_jk", "Directorate of AYUSH Jammu & Kashmir", "https://jkhealth.org/", "Jammu and Kashmir"],
+  ["ayush_hp", "Directorate of AYUSH Himachal Pradesh", "https://ayush.hp.gov.in/", "Himachal Pradesh"],
+  ["ayush_odisha", "Directorate of AYUSH Odisha", "https://ayushodisha.nic.in/", "Odisha"],
+  ["ayush_punjab", "Directorate of AYUSH Punjab", "https://ayush.punjab.gov.in/", "Punjab"],
+  ["ayush_chhattisgarh", "Directorate of AYUSH Chhattisgarh", "https://cgayush.gov.in/", "Chhattisgarh"],
+  ["ayush_telangana", "Department of AYUSH Telangana", "https://ayush.telangana.gov.in/", "Telangana"],
+  ["ayush_ap", "Department of AYUSH Andhra Pradesh", "https://online.ayush.ap.gov.in/", "Andhra Pradesh"],
+  ["ayush_karnataka", "Directorate of AYUSH Karnataka", "https://ayush.karnataka.gov.in/", "Karnataka"]
+].map(([id, name, url, location]) => ({
+  id,
+  name,
+  type: "vacancy",
+  method: "html",
+  url,
+  selector: "a[href]",
+  organization: name,
+  qualification: "BAMS / BHMS / BUMS / BSMS / AYUSH",
+  location: `${location}, India`,
+  category: "State AYUSH Directorate",
+  language: "en",
+  enabled: true
+}));
+
+// ======================================================
+// 11. NEW: AIIMS & CENTRAL MEDICAL INSTITUTES
+// ======================================================
+
+const aiimsSources = [
+  {
+    id: "aiims_exams",
+    name: "AIIMS Examinations & Recruitment Portal",
+    type: "vacancy",
+    method: "html",
+    url: "https://www.aiimsexams.ac.in/",
+    selector: "a[href]",
+    organization: "All India Institute of Medical Sciences",
+    qualification: "BAMS / AYUSH / Medical",
+    location: "India",
+    category: "AIIMS Recruitment",
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "aiims_delhi",
+    name: "AIIMS New Delhi Recruitment",
+    type: "vacancy",
+    method: "html",
+    url: "https://www.aiims.edu/",
+    selector: "a[href]",
+    organization: "AIIMS New Delhi",
+    qualification: "BAMS / AYUSH / Medical",
+    location: "Delhi, India",
+    category: "AIIMS Recruitment",
+    language: "en",
+    enabled: true
+  }
+];
+
+// ======================================================
+// 12. NEW: RAILWAY MEDICAL / RRB
+// ======================================================
+
+const railwaySources = [
+  {
+    id: "rrb_indian_railways",
+    name: "Railway Recruitment Boards (Unified)",
+    type: "vacancy",
+    method: "html",
+    url: "https://rrb.indianrailways.gov.in/",
+    selector: "a[href]",
+    organization: "Railway Recruitment Boards",
+    qualification: "BAMS / BHMS / AYUSH / Medical Officer",
+    location: "India",
+    category: "Railway Recruitment",
+    language: "en",
+    enabled: true
+  },
+  {
+    id: "indian_railways_main",
+    name: "Indian Railways Official",
+    type: "vacancy",
+    method: "html",
+    url: "https://indianrailways.gov.in/",
+    selector: "a[href]",
+    organization: "Indian Railways",
+    qualification: "BAMS / AYUSH",
+    location: "India",
+    category: "Railway Recruitment",
+    language: "en",
+    enabled: true
+  }
+];
+
+// ======================================================
+// STATE RECRUITMENT BOARDS
+// ======================================================
+
+const recruitmentBoards = [
+  ["dsssb", "Delhi Subordinate Services Selection Board", "https://dsssb.delhi.gov.in/dsssb-vacancies", "Delhi"],
+  ["btsc_bihar", "Bihar Technical Service Commission", "https://btsc.bihar.gov.in/", "Bihar"],
+  ["mrb_tn", "Tamil Nadu Medical Services Recruitment Board", "https://www.mrb.tn.gov.in/", "Tamil Nadu"],
+  ["upsssc", "UP Subordinate Services Selection Commission", "https://upsssc.gov.in/", "Uttar Pradesh"],
+  ["mpesb", "MP Employees Selection Board", "https://esb.mp.gov.in/", "Madhya Pradesh"],
+  ["cg_vyapam", "Chhattisgarh Vyapam", "https://vyapamcg.cgstate.gov.in/", "Chhattisgarh"],
+  ["rssb_rajasthan", "Rajasthan Staff Selection Board", "https://rssb.rajasthan.gov.in/", "Rajasthan"]
+].map(([id, name, url, location]) => ({
+  id,
+  name,
+  type: "vacancy",
+  method: "html",
+  url,
+  selector: "a[href]",
+  organization: name,
+  location: `${location}, India`,
+  category: "State Recruitment Board",
+  language: "en",
+  enabled: true
+}));
+
+// ======================================================
+// 13. COMBINE ALL SOURCES
+// ======================================================
+
+const allSources = [
+  ...existingSources,
+  ...googleNewsRssSources,
+  ...additionalStateFeeds,
+  ...pscSources,
+  ...nhmSources,
+  ...ayushInstitutions,
+  // ===== NEWLY ADDED =====
+  ...esicSources,
+  ...cghsSources,
+  ...namSources,
+  ...stateAyushDirectorates,
+  ...aiimsSources,
+  ...railwaySources,
+  ...recruitmentBoards
+];
+
+// ======================================================
+// 14. SEED FIRESTORE
+// ======================================================
+
+async function seed() {
+  const cfgRef = db.collection("bot_settings").doc("config");
+  const cfgSnap = await cfgRef.get();
+
+  if (!cfgSnap.exists) {
+    await cfgRef.set({
+      enabled: true,
+      newsRetentionDays: 45,
+      vacancyRetentionDays: 15,
+      maxHtmlItems: 60,
+      maxVacancyDetails: 25,
+      extraKeywords: [],
+      extraJunkTitles: [],
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    });
+  }
+
+  // Remove old duplicate appsc document if it exists.
+  // The correct Assam PSC source is now stored as "apsc".
+  await db.collection("bot_sources").doc("appsc").delete().catch(() => {});
+
+  let added = 0;
+  let failed = 0;
+
+  for (const source of allSources) {
+    try {
+      const { id, ...data } = source;
+
+      await db.collection("bot_sources")
+        .doc(id)
+        .set(data, { merge: true });
+
+      added++;
+      console.log(`Saved: ${source.name} (${id})`);
+    } catch (error) {
+      failed++;
+      console.error(`Failed: ${source.name}`, error.message);
+    }
+  }
+
+  console.log("");
+  console.log("========================================");
+  console.log("AYUSH BOT SOURCE SEED COMPLETED");
+  console.log("========================================");
+  console.log(`Total configured source definitions: ${allSources.length}`);
+  console.log(`Successfully saved: ${added}`);
+  console.log(`Failed: ${failed}`);
+  console.log("----------------------------------------");
+  console.log(`State PSC records: ${pscSources.length}`);
+  console.log(`Central AYUSH records: ${ayushInstitutions.length}`);
+  console.log(`Existing central records: ${existingSources.length}`);
+  console.log(`Existing Google News feeds: ${googleNewsRssSources.length}`);
+  console.log(`Additional state-wise RSS feeds: ${additionalStateFeeds.length}`);
+  console.log(`NHM portal records: ${nhmSources.length}`);
+  console.log(`ESIC records: ${esicSources.length}`);
+  console.log(`CGHS records: ${cghsSources.length}`);
+  console.log(`NAM + HRGAAP records: ${namSources.length}`);
+  console.log(`State AYUSH Directorates: ${stateAyushDirectorates.length}`);
+  console.log(`AIIMS records: ${aiimsSources.length}`);
+  console.log(`Railway records: ${railwaySources.length}`);
+  console.log(`Recruitment board records: ${recruitmentBoards.length}`);
+  console.log("========================================");
+
+  if (failed > 0) {
+    throw new Error(`${failed} source records could not be saved.`);
+  }
+}
+
+seed().catch(error => {
+  console.error("Seed failed:", error);
+  process.exit(1);
+});
