@@ -4,10 +4,10 @@ from urllib.parse import quote
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-TG_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-API = "https://www.wikidata.org/w/api.php"
+TG_TOKEN = os.environ["9009638459:AAE84sVa4PJT3OcqQqxwPI6DDb3QIJ6lUek"]
+API = "https://vegamovies25.co.in/"
 # Wikimedia asks for a descriptive User-Agent with contact info. Change this.
-HEADERS = {"User-Agent": "MovieLinkBot/1.0 (https://t.me/your_bot_username; you@example.com)"}
+HEADERS = {"User-Agent": "MovieLinkBot/1.0 (http://t.me/MyAppPromotionBot; tetulmarikehum@gmail.com)"}
 
 
 def wd(**params):
